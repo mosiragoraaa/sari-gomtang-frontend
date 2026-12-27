@@ -474,7 +474,7 @@ export default function ServerApp() {
           </div>
           <div className="hero-art">
             <GrowthScene growth={bear?.feedingCount ?? 0} height={260} />
-            <span className="hero-art-note">일기 한 줄이 성장의 한 걸음이 돼요 ✦</span>
+            <span className="hero-art-note">오늘의 기록이 {bearName}의 마음이 돼요 ✦</span>
           </div>
           <div className="bear-summary">
             <div className="bear-identity">
@@ -718,6 +718,7 @@ export default function ServerApp() {
           humanId={memoryHuman.id}
           humanName={localBearNames[memoryHuman.id] || "우리 친구"}
           userId={profile.userId}
+          preferredDiary={selectedDiary}
           onRename={() => {
             setHumanNameDraft(localBearNames[memoryHuman.id] || "");
             go("human-name");
@@ -817,7 +818,7 @@ export default function ServerApp() {
             <p>원하는 시간을 설정해 두고 하루를 돌아봐요.</p>
           </div>
           <div className="time-setting">
-            <label htmlFor="server-reminder-time">하루 기록 알림</label>
+            <label htmlFor="server-reminder-time">기록하고 싶은 시간</label>
             <div className="time-control">
               <input id="server-reminder-time" type="time" className="field"
                 value={reminderTime}
@@ -829,12 +830,12 @@ export default function ServerApp() {
                 }} />
               <button className={"reminder-toggle " + (reminderEnabled ? "enabled" : "")}
                 aria-pressed={reminderEnabled} onClick={() => setReminderEnabled(!reminderEnabled)}>
-                {reminderEnabled ? "사용 중" : "알림 꺼짐"}
+                {reminderEnabled ? "메모 저장" : "시간 메모 꺼짐"}
               </button>
             </div>
             <p className="muted-note">{reminderEnabled
-              ? "매일 " + reminderTime + "에 기록하도록 설정했어요."
-              : "원하는 시간을 선택하고 알림을 켜 주세요."}</p>
+              ? "매일 " + reminderTime + "에 기록할 계획으로 저장했어요. 실제 알림은 발송되지 않아요."
+              : "시간을 선택하면 계획을 저장할 수 있어요. 실제 알림은 발송되지 않아요."}</p>
           </div>
           <p className="muted-note">현재는 이 브라우저에 시간만 저장돼요. 실제 기기 알림 발송은 아직 연결되지 않았어요.</p>
           {action("설정 마치기", "settings")}
@@ -852,7 +853,7 @@ export default function ServerApp() {
       case "settings":
         return <>
           <div className="setting-links">
-            <button onClick={() => go("reminders")}><span>◷</span><strong>알림 설정</strong><small>시간 직접 선택</small><b>›</b></button>
+            <button onClick={() => go("reminders")}><span>◷</span><strong>기록 시간 설정</strong><small>실제 알림은 아직 미지원</small><b>›</b></button>
             <button onClick={() => go("memory-settings")}><span>✦</span><strong>기억 사용 설정</strong><small>회상 데이터 관리</small><b>›</b></button>
           </div>
           <Card title="내 계정">{profile?.email ?? "회원 정보를 불러오지 못했어요."}</Card>
@@ -866,6 +867,14 @@ export default function ServerApp() {
   }
 
   const loggedIn = hasSession();
+  const navActive: "home" | "diaries" | "collection" | "family" | null =
+    ["home", "growth", "food", "evolution", "bear-name", "bear-rename"].includes(page)
+      ? "home"
+      : ["diaries", "write", "category", "reward", "detail", "edit", "delete"].includes(page)
+        ? "diaries"
+        : ["collection", "memory", "human-name", "memory-settings"].includes(page)
+          ? "collection"
+          : ["family", "family-pick", "family-egg"].includes(page) ? "family" : null;
   const authPage = page === "intro" || page === "login" || page === "signup";
   return <div className="workspace">
     <main className={`phone${authPage ? " auth-phone" : ""}${page === "intro" ? " welcome-phone" : ""}`} aria-label="하루곰">
@@ -881,7 +890,7 @@ export default function ServerApp() {
       </section>
       {loggedIn && !authPage && <nav className="navigation" aria-label="하단 메뉴">
         {([["⌂", "우리 곰", "home"], ["▤", "일기장", "diaries"], ["▣", "도감", "collection"], ["♧", "가족", "family"]] as const).map(([icon, label, target]) =>
-          <button key={target} disabled={busy} className={page === target ? "active" : ""} onClick={() => navigate(target)}><span>{icon}</span>{label}</button>)}
+          <button key={target} disabled={busy} className={navActive === target ? "active" : ""} onClick={() => navigate(target)}><span>{icon}</span>{label}</button>)}
       </nav>}
     </main>
     {showQaTools && <aside className="preview">
@@ -890,7 +899,7 @@ export default function ServerApp() {
       <Button secondary onClick={() => { setQaEvolved(false); go("qa-evolution"); }}>
         가상 진화 직전 체험
       </Button>
-      <small>실제 백엔드 진화 검증은 백엔드 담당자에게 테스트 계정을 요청해 주세요.</small>
+      <small>이 영역은 가상 시연입니다. 실제 성장 기록은 연결된 백엔드 계정에서 확인해 주세요.</small>
     </aside>}
   </div>;
 }
