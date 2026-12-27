@@ -578,7 +578,8 @@ export default function ServerApp() {
                 category={categoryLabels[food.category]} size={82}/></div>
               <h2 id="server-feed-title">{categoryLabels[food.category]} {foodLabel(food)} 먹이기</h2>
               <p>한 입 먹으면 조금 더 성장해요.</p>
-              <Button disabled={busy} onClick={feed}>{busy ? "먹는 중…" : "먹이 주기"}</Button>
+              {feedingAnimation && <div className="feed-wait" role="status">냠냠! 맛있게 먹는 중…</div>}
+              <Button disabled={busy} onClick={feed}>{feedingAnimation ? "먹고 있어요…" : "먹이 주기"}</Button>
               <Button secondary disabled={busy} onClick={() => setFeedConfirmOpen(false)}>나중에 줄래요</Button>
             </div>
           </div>}
