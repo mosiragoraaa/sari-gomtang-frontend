@@ -30,6 +30,18 @@ const pageTitles: Record<Page, string> = {
 function upsert<T extends { id: string }>(items: T[], item: T) {
   return [...items.filter((old) => old.id !== item.id), item];
 }
+function readLocalNames(key: string): Record<string, string> {
+  try {
+    const candidate: unknown = JSON.parse(localStorage.getItem(key) || "{}");
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return {};
+    return Object.fromEntries(
+      Object.entries(candidate).filter(([id, name]) =>
+        id.length > 0 && typeof name === "string" && name.trim().length > 0 &&
+        name.trim().length <= 20
+      ),
+    ) as Record<string, string>;
+  } catch { return {}; }
+}
 function errorMessage(error: unknown) {
   if (error instanceof ApiError) return error.message;
   if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) {
@@ -67,10 +79,7 @@ export default function ServerApp() {
   const [bearNameDraft, setBearNameDraft] = useState("");
   const [humanNameDraft, setHumanNameDraft] = useState("");
   const [familyResidentIds, setFamilyResidentIds] = useState<string[]>([]);
-  const [localBearNames, setLocalBearNames] = useState<Record<string, string>>(() => {
-    try { return JSON.parse(localStorage.getItem("harugom-server-bear-names") || "{}") as Record<string,string>; }
-    catch { return {}; }
-  });
+  const [localBearNames, setLocalBearNames] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState("");
   const [category, setCategory] = useState<ServerCategory | null>(null);
   const [aiRecommended, setAiRecommended] = useState<ServerCategory | null>(null);
@@ -91,7 +100,15 @@ export default function ServerApp() {
   const food = rewards.find((item) => item.id === selectedFood) ?? rewards[0];
   const humans = characters.filter((item) => item.stage === "HUMAN");
   const memoryHuman = humans.find((item) => item.id === memoryHumanId) ?? humans[humans.length - 1];
-  useEffect(() => { localStorage.setItem("harugom-server-bear-names", JSON.stringify(localBearNames)); }, [localBearNames]);
+  const bearName = bear ? (localBearNames[bear.id] || "우리 곰") : "우리 곰";
+  // Names remain local-only until the backend supports character naming.
+  // Scope local names to the authenticated account, and migrate legacy names
+  // only when they match character IDs returned by that user's backend.
+  useEffect(() => {
+    if (!profile?.userId) return;
+    localStorage.setItem("harugom-server-bear-names:" + profile.userId,
+      JSON.stringify(localBearNames));
+  }, [profile?.userId, localBearNames]);
   useEffect(() => {
     if (!profile?.userId) { setFamilyResidentIds([]); return; }
     try {
@@ -145,6 +162,7 @@ export default function ServerApp() {
     setBearNameDraft("");
     setHumanNameDraft("");
     setFamilyResidentIds([]);
+    setLocalBearNames({});
     setDraft("");
     setEmail("");
     setPassword("");
@@ -181,6 +199,14 @@ export default function ServerApp() {
     const [account, cast, inventory] = await Promise.all([
       server.me(), server.characters(), server.rewards(),
     ]);
+    const scoped = readLocalNames("harugom-server-bear-names:" + account.userId);
+    const legacy = readLocalNames("harugom-server-bear-names");
+    const scopedNames: Record<string, string> = {};
+    for (const character of cast.items) {
+      const saved = scoped[character.id] ?? legacy[character.id];
+      if (saved) scopedNames[character.id] = saved;
+    }
+    setLocalBearNames(scopedNames);
     setProfile(account);
     setCharacters(cast.items);
     setRewards(inventory.items);
@@ -439,7 +465,7 @@ export default function ServerApp() {
           <div className="hero-label">
             <div className="home-greeting">
               <span className="eyebrow">오늘도 반가워요 🌿</span>
-              <strong>우리 곰의 작은 하루</strong>
+              <strong>{bearName}의 작은 하루</strong>
             </div>
             <button className="balance" aria-label="먹이 가방" disabled={busy}
               onClick={() => navigate("food")}>
@@ -452,7 +478,7 @@ export default function ServerApp() {
           </div>
           <div className="bear-summary">
             <div className="bear-identity">
-              <strong>{bear ? (localBearNames[bear.id] || "우리 곰") : "우리 곰"}</strong>
+              <strong>{bearName}</strong>
               <small>함께 채우는 21개의 하루</small>
               {bear && <button type="button" className="bear-name-edit" disabled={busy}
                 onClick={() => {
@@ -637,7 +663,7 @@ export default function ServerApp() {
           <Art kind="human" height={255} />
           <div className="evolved-message">
             <span className="eyebrow">21개의 경험을 모았어요 ✦</span>
-            <h2>우리 곰의 새로운 모습!</h2>
+            <h2>{evolved ? (localBearNames[evolved.id] || "우리 곰") : "우리 곰"}의 새로운 모습!</h2>
             <p>함께 기록한 하루들이 소중한 기억으로 남았어요.</p>
             {(hasFirst || hasSecond) && <div className="evolved-traits">
               {hasFirst && <span>주 성향 · {categoryLabels[first]}</span>}
@@ -755,7 +781,7 @@ export default function ServerApp() {
             <input id="active-bear-name" className="field" maxLength={20}
               value={bearNameDraft} placeholder="예: 몽실이"
               onChange={(event) => setBearNameDraft(event.target.value)} />
-            <p className="muted-note">이름은 현재 브라우저에만 저장돼요. 다른 기기로는 자동 동기화되지 않아요.</p>
+            <p className="muted-note">이 이름은 현재 계정으로 로그인한 이 브라우저에만 저장돼요. 다른 기기로는 동기화되지 않아요.</p>
           </div>
           <Button disabled={busy || !bearNameDraft.trim()} onClick={() => {
             setLocalBearNames((previous) => ({ ...previous, [bear.id]: bearNameDraft.trim() }));
