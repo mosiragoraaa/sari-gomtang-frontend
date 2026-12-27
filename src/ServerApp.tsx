@@ -4,18 +4,24 @@ import { Art, Button, Card, FoodIcon, Growth, Heading, Stamp } from "./component
 import { AuthForm, WelcomeScreen } from "./components/AuthUI";
 import { GrowthScene } from "./components/GrowthScene";
 import { ApiError } from "./services/api";
+import { generateAiMemory, recommendAiCategory } from "./services/ai";
+import type { Category } from "./services/demo";
 import { categoryLabels, foodLabel, hasSession, seoulToday, server, stageLabels } from "./services/server";
 import type { Bear, Profile, Reward, ServerCategory, ServerDiary } from "./services/server";
 
 type Page = "intro" | "login" | "signup" | "home" | "diaries" | "write" | "category" |
-  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "bear-name";
+  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "bear-name" | "memory" | "qa-evolution";
 const categories = Object.keys(categoryLabels) as ServerCategory[];
+const serverCategoryByLabel = Object.fromEntries(
+  Object.entries(categoryLabels).map(([key, label]) => [label, key]),
+) as Record<Category, ServerCategory>;
 const pageTitles: Record<Page, string> = {
   intro: "처음 만나는 하루곰", login: "로그인", signup: "회원가입", home: "우리 곰",
   diaries: "일기 보관함", write: "일기 쓰기", category: "오늘의 경험 선택", reward: "오늘의 기록을 남겼어요",
   detail: "일기 상세", edit: "일기 수정", delete: "일기 삭제", food: "먹이 가방", growth: "성장 단계",
   evolution: "인간으로 성장했어요!", collection: "캐릭터 도감", settings: "설정",
   reminders: "알림 설정", "memory-settings": "기억 회상 설정", "bear-name": "새로운 곰 이름 짓기",
+  memory: "기억 회상", "qa-evolution": "가상 진화 시연",
 };
 function upsert<T extends { id: string }>(items: T[], item: T) {
   return [...items.filter((old) => old.id !== item.id), item];
@@ -53,7 +59,12 @@ export default function ServerApp() {
     catch { return {}; }
   });
   const [draft, setDraft] = useState("");
-  const [category, setCategory] = useState<ServerCategory>("COURAGE");
+  const [category, setCategory] = useState<ServerCategory | null>(null);
+  const [aiRecommended, setAiRecommended] = useState<ServerCategory | null>(null);
+  const [memoryHumanId, setMemoryHumanId] = useState("");
+  const [memoryStory, setMemoryStory] = useState("");
+  const [qaEvolved, setQaEvolved] = useState(false);
+  const showQaTools = new URLSearchParams(window.location.search).get("demoTools") === "1";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,6 +77,8 @@ export default function ServerApp() {
 
   const bear = characters.find((item) => item.stage !== "HUMAN" && item.stage !== "EGG");
   const food = rewards.find((item) => item.id === selectedFood) ?? rewards[0];
+  const humans = characters.filter((item) => item.stage === "HUMAN");
+  const memoryHuman = humans.find((item) => item.id === memoryHumanId) ?? humans[humans.length - 1];
   useEffect(() => { localStorage.setItem("harugom-server-bear-names", JSON.stringify(localBearNames)); }, [localBearNames]);
   useEffect(() => {
     localStorage.setItem("harugom-reminder-enabled", String(reminderEnabled));
@@ -91,7 +104,13 @@ export default function ServerApp() {
     setNewbornBearId("");
     setNewbornName("");
     setDraft("");
+    setEmail("");
     setPassword("");
+    setCategory(null);
+    setAiRecommended(null);
+    setMemoryHumanId("");
+    setMemoryStory("");
+    setQaEvolved(false);
     diaryKeys.current.clear();
     feedingKeys.current.clear();
   }
@@ -153,8 +172,35 @@ export default function ServerApp() {
   function beginDiary() {
     diaryKeys.current.clear();
     setDraft("");
-    setCategory("COURAGE");
+    setCategory(null);
+    setAiRecommended(null);
     go("write");
+  }
+  function classifyDiary() {
+    const content = draft.trim();
+    if (!content || lock.current) return;
+    void run(async () => {
+      // This is the same real Gemini endpoint used by the deployed demo.
+      const predicted = await recommendAiCategory(content);
+      const mapped = serverCategoryByLabel[predicted];
+      setCategory(mapped);
+      setAiRecommended(mapped);
+      go("category");
+    });
+  }
+  function recallSelectedDiary() {
+    if (!selectedDiary || !memoryHuman || lock.current) return;
+    const snapshot = selectedDiary;
+    const name = localBearNames[memoryHuman.id] || "우리 친구";
+    void run(async () => {
+      const story = await generateAiMemory({
+        id: snapshot.id,
+        date: snapshot.diaryDate,
+        category: categoryLabels[snapshot.category],
+        content: snapshot.content,
+      }, name);
+      setMemoryStory(story);
+    });
   }
   function openDiary(item: ServerDiary) {
     void run(async () => {
@@ -186,7 +232,10 @@ export default function ServerApp() {
     });
   }
   function saveDiary() {
-    if (!draft.trim()) return;
+    if (!draft.trim() || !category) {
+      setError("경험 카테고리를 선택해 주세요.");
+      return;
+    }
     const input = { content: draft.trim(), category };
     const signature = JSON.stringify(input);
     const key = diaryKeys.current.get(signature) ?? crypto.randomUUID();
@@ -205,10 +254,14 @@ export default function ServerApp() {
     });
   }
   function editDiary() {
-    if (!selectedDiary || !draft.trim()) return;
+    if (!selectedDiary || !draft.trim() || !category) {
+      setError("일기 내용과 경험 카테고리를 확인해 주세요.");
+      return;
+    }
     void run(async () => {
       const result = await server.updateDiary(selectedDiary.id, { content: draft.trim(), category });
       setSelectedDiary(result);
+      setMemoryStory("");
       setDiaries((items) => upsert(items, result));
       go("detail");
       setMessage("일기가 수정됐어요.");
@@ -220,6 +273,7 @@ export default function ServerApp() {
       await server.deleteDiary(selectedDiary.id);
       setDiaries((items) => items.filter((item) => item.id !== selectedDiary.id));
       setSelectedDiary(undefined);
+      setMemoryStory("");
       setLastReward(null);
       go("diaries");
       setMessage("일기가 삭제됐어요. 이미 받은 먹이는 유지돼요.");
@@ -346,22 +400,30 @@ export default function ServerApp() {
               onChange={(e) => setDraft(e.target.value)} />
             <p className="muted-note">{draft.length} / 5000자 · 첫 일기에만 먹이 1개</p>
           </div>
-          <Button disabled={!draft.trim() || busy} onClick={() => go("category")}>경험 선택하기</Button>
+          <div className="diary-actions">
+            <Button disabled={!draft.trim() || busy} onClick={classifyDiary}>✨ AI에게 경험 추천받기</Button>
+            <Button secondary disabled={!draft.trim() || busy} onClick={() => {
+              setCategory(null);
+              setAiRecommended(null);
+              go("category");
+            }}>직접 선택하기</Button>
+          </div>
+          <p className="muted-note center-note">AI 추천을 선택하면 이 일기가 Gemini로 전송돼요. 추천 결과는 직접 변경할 수 있어요.</p>
           {action("취소", "diaries", true)}
         </>;
       case "category":
         return <>
           <div className="category-guide">
-            <span className="eyebrow">오늘의 경험</span>
-            <strong>{categoryLabels[category]} · {({
+            <span className="eyebrow">{aiRecommended ? "✦ Gemini AI의 추천" : "오늘의 경험"}</span>
+            <strong>{category ? categoryLabels[category] : "어떤 경험이었나요?"}{category ? " · " + ({
               SUNLIGHT: "기쁘고 행복했던 순간", MOONLIGHT: "속상하거나 마음이 무거웠던 순간",
               WISDOM: "새롭게 배우고 깨달았던 순간", COURAGE: "두려움을 넘어 도전했던 순간",
               LOVE: "누군가와 마음을 나눈 순간",
-            } as Record<ServerCategory, string>)[category]}</strong>
-            <p>오늘의 마음에 가장 가까운 도장을 골라 주세요.</p>
+            } as Record<ServerCategory, string>)[category] : ""}</strong>
+            <p>{aiRecommended ? "AI 추천은 참고용이에요. 마음에 들지 않으면 다른 도장을 선택해 주세요." : "오늘의 마음에 가장 가까운 도장을 골라 주세요."}</p>
           </div>
           {choiceList()}
-          <Button disabled={busy || !draft.trim()} onClick={saveDiary}>일기 저장하기</Button>
+          <Button disabled={busy || !draft.trim() || !category} onClick={saveDiary}>일기 저장하기</Button>
           {action("일기 다시 쓰기", "write", true)}
         </>;
       case "reward":
@@ -390,11 +452,16 @@ export default function ServerApp() {
           <div className="date">{selectedDiary.diaryDate}</div>
           <section className="info-card"><div className="diary-body">{selectedDiary.content}</div></section>
           <Card title={"오늘의 경험 · " + categoryLabels[selectedDiary.category]}><Stamp category={categoryLabels[selectedDiary.category]} /></Card>
-          <Button disabled={busy} onClick={() => { setDraft(selectedDiary.content); setCategory(selectedDiary.category); go("edit"); }}>일기 수정</Button>
+          {humans.length > 0 && <Button secondary disabled={busy} onClick={() => {
+            setMemoryHumanId(humans[humans.length - 1].id);
+            setMemoryStory("");
+            go("memory");
+          }}>✦ AI로 이 일기 회상하기</Button>}
+          <Button disabled={busy} onClick={() => { setDraft(selectedDiary.content); setCategory(selectedDiary.category); setAiRecommended(null); go("edit"); }}>일기 수정</Button>
           {action("삭제하기", "delete", true)}{action("일기 보관함", "diaries", true)}
         </> : action("일기 보관함", "diaries");
       case "edit":
-        return <>{draftInput()}{choiceList()}<Button disabled={busy || !draft.trim()} onClick={editDiary}>수정 완료</Button>{action("취소", "detail", true)}</>;
+        return <>{draftInput()}{choiceList()}<Button disabled={busy || !draft.trim() || !category} onClick={editDiary}>수정 완료</Button>{action("취소", "detail", true)}</>;
       case "delete":
         return <><Card title="이 일기를 삭제할까요?">이미 지급된 먹이는 회수되지 않아요.</Card>
           <Button disabled={busy} onClick={deleteDiary}>삭제하기</Button>{action("취소", "detail", true)}</>;
@@ -478,9 +545,54 @@ export default function ServerApp() {
           {humans.length ? humans.map((item, index) => <Card key={item.id} title={"성장한 인간 " + (index + 1)}>
             {categories.map((category) => <div key={category}>{categoryLabels[category]} · {item.personalityCounts[category] ?? 0}</div>)}</Card>)
             : <Card title="아직 인간이 된 친구가 없어요">곰과 함께 하루를 기록해 보세요.</Card>}
+          {humans.length > 0 && action("기억으로 남길 일기 고르기", "diaries", true)}
           {action("우리 곰", "home")}
         </>;
       }
+      case "memory":
+        return selectedDiary && memoryHuman ? <>
+          <div className="settings-explain">
+            <strong>내 기록에서 꺼낸 기억 ✦</strong>
+            <p>일기를 골라 Gemini가 따뜻한 회상으로 바꿔줘요.</p>
+          </div>
+          {humans.length > 1 && <div className="time-setting">
+            <label className="field-label" htmlFor="memory-person">기억을 들려줄 친구</label>
+            <select id="memory-person" className="field" value={memoryHuman.id}
+              onChange={(event) => { setMemoryHumanId(event.target.value); setMemoryStory(""); }}>
+              {humans.map((item, i) => <option key={item.id} value={item.id}>
+                {localBearNames[item.id] || "성장한 친구 " + (i + 1)}
+              </option>)}
+            </select>
+          </div>}
+          <Card title={"출처 · " + selectedDiary.diaryDate + "의 일기"}>
+            {selectedDiary.content.length > 170 ? selectedDiary.content.slice(0, 170) + "…" : selectedDiary.content}
+          </Card>
+          {memoryStory ? <div className="memory-story">
+            <strong>✦ {localBearNames[memoryHuman.id] || "우리 친구"}의 기억</strong>
+            <p>{memoryStory}</p>
+          </div> : <div className="empty-note">
+            <span>✦</span><strong>그날의 기억을 들어볼까요?</strong>
+            <small>버튼을 누르면 선택한 일기 내용만 Gemini로 전송돼요.</small>
+          </div>}
+          <p className="muted-note">현재 서버는 캐릭터별 일기 세대 연결을 제공하지 않아, 이 기능은 내가 직접 선택한 일기를 회상합니다. 결과는 화면을 나가면 사라져요.</p>
+          <Button disabled={busy} onClick={recallSelectedDiary}>{memoryStory ? "기억 다시 생성하기" : "AI로 기억 생성하기"}</Button>
+          {action("원본 일기로 돌아가기", "detail", true)}
+        </> : action("일기 보관함으로", "diaries");
+      case "qa-evolution":
+        return <>
+          <div className="settings-explain">
+            <strong>진화 화면 미리보기 · 가상 데이터</strong>
+            <p>실제 서버의 곰, 먹이, 성장 수치는 변경하지 않아요.</p>
+          </div>
+          <GrowthScene growth={qaEvolved ? 21 : 20} height={248} />
+          <div className="growth-explainer">
+            <strong>{qaEvolved ? "21개의 경험 · 인간 진화 성공!" : "20개의 경험 · 진화 직전"}</strong>
+            <p>{qaEvolved ? "새로운 아기곰이 태어나는 장면을 체험해요." : "가상 먹이를 하나 주고 진화를 체험해 보세요."}</p>
+          </div>
+          <Button onClick={() => setQaEvolved(!qaEvolved)}>{qaEvolved ? "처음부터 다시 보기" : "가상 먹이 주고 진화하기"}</Button>
+          <p className="muted-note">실제 백엔드의 진화 API까지 검증하려면 성장치가 준비된 서버 테스트 계정이 필요해요.</p>
+          {action("실제 서버 화면으로", "home", true)}
+        </>;
       case "bear-name":
         return <>
           <div className="egg-experience">
@@ -578,5 +690,16 @@ export default function ServerApp() {
           <button key={target} disabled={busy} className={page === target ? "active" : ""} onClick={() => navigate(target)}><span>{icon}</span>{label}</button>)}
       </nav>}
     </main>
+    {showQaTools && <aside className="preview">
+      <h2>하루곰 · 서버 QA 도구</h2>
+      <p>실제 계정과 DB는 변경하지 않는 진화 장면 미리보기예요.</p>
+      <Button secondary onClick={() => { setQaEvolved(false); go("qa-evolution"); }}>
+        가상 진화 직전 체험
+      </Button>
+      <a href="https://harugom.vercel.app/?demoTools=1#/home" target="_blank" rel="noreferrer">
+        별도 데모에서 진화·초기화 체험
+      </a>
+      <small>실제 백엔드 진화 검증은 백엔드 담당자에게 테스트 계정을 요청해 주세요.</small>
+    </aside>}
   </div>;
 }
