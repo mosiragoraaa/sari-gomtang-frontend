@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import { Art, Button, Card, FoodIcon, Growth, Heading, Stamp } from "./components/UI";
 import { AuthForm, WelcomeScreen } from "./components/AuthUI";
 import { GrowthScene } from "./components/GrowthScene";
+import { ServerDiaryCalendar } from "./components/ServerDiaryCalendar";
 import { ApiError } from "./services/api";
 import { generateAiMemory, recommendAiCategory } from "./services/ai";
 import type { Category } from "./services/demo";
@@ -41,10 +42,16 @@ export default function ServerApp() {
   const [rewards, setRewards] = useState<Reward[]>([]);
   const [diaries, setDiaries] = useState<ServerDiary[]>([]);
   const [date, setDate] = useState(seoulToday);
+  const [calendarMonth, setCalendarMonth] = useState(() => seoulToday().slice(0, 7));
+  const [monthDiaries, setMonthDiaries] = useState<ServerDiary[]>([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [calendarError, setCalendarError] = useState("");
+  const calendarRequest = useRef(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selectedDiary, setSelectedDiary] = useState<ServerDiary>();
   const [selectedFood, setSelectedFood] = useState("");
   const [feedConfirmOpen, setFeedConfirmOpen] = useState(false);
+  const [feedingAnimation, setFeedingAnimation] = useState(false);
   const [reminderEnabled, setReminderEnabled] = useState(() => localStorage.getItem("harugom-reminder-enabled") === "true");
   const [reminderTime, setReminderTime] = useState(() => {
     const time = localStorage.getItem("harugom-reminder-time") || "21:00";
@@ -96,9 +103,16 @@ export default function ServerApp() {
     setCharacters([]);
     setRewards([]);
     setDiaries([]);
+    setMonthDiaries([]);
+    setCalendarMonth(seoulToday().slice(0, 7));
+    setCalendarLoading(false);
+    setCalendarError("");
+    calendarRequest.current += 1;
     setCursor(null);
     setSelectedDiary(undefined);
     setSelectedFood("");
+    setFeedConfirmOpen(false);
+    setFeedingAnimation(false);
     setLastReward(null);
     setEvolved(undefined);
     setNewbornBearId("");
@@ -158,6 +172,7 @@ export default function ServerApp() {
     } else if (next === "diaries") {
       go(next);
       void run(() => loadDay(date));
+      void loadMonth(date.slice(0, 7));
     } else {
       go(next);
     }
@@ -168,6 +183,49 @@ export default function ServerApp() {
     setDate(value);
     setDiaries((old) => more ? [...old, ...result.items] : result.items);
     setCursor(result.nextCursor);
+  }
+  async function loadMonth(month: string) {
+    const request = ++calendarRequest.current;
+    setCalendarMonth(month);
+    setMonthDiaries([]);
+    setCalendarLoading(true);
+    setCalendarError("");
+    // The current backend provides date-based diary listing, not a monthly
+    // endpoint. Fetch date-by-date with bounded concurrency; never invent stamps.
+    const [year, monthNumber] = month.split("-").map(Number);
+    const count = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+    const dates = Array.from({ length: count }, (_, i) =>
+      month + "-" + String(i + 1).padStart(2, "0")
+    ).filter((day) => day <= seoulToday());
+    const combined: ServerDiary[] = [];
+    try {
+      for (let i = 0; i < dates.length; i += 4) {
+        if (request !== calendarRequest.current) return;
+        const batch = await Promise.all(dates.slice(i, i + 4).map(async (day) => {
+          const all: ServerDiary[] = [];
+          let next: string | null | undefined;
+          do {
+            const page = await server.diaries(day, next ?? undefined);
+            all.push(...page.items);
+            next = page.nextCursor;
+          } while (next && all.length < 300);
+          return all;
+        }));
+        combined.push(...batch.flat());
+      }
+      if (request === calendarRequest.current) setMonthDiaries(combined);
+    } catch {
+      if (request === calendarRequest.current) {
+        setCalendarError("이달의 일기 도장을 불러오지 못했어요. 날짜별 일기는 확인할 수 있어요.");
+      }
+    } finally {
+      if (request === calendarRequest.current) setCalendarLoading(false);
+    }
+  }
+  function changeCalendarMonth(month: string, firstDate: string) {
+    if (lock.current) return;
+    void loadMonth(month);
+    void run(() => loadDay(firstDate));
   }
   function beginDiary() {
     diaryKeys.current.clear();
@@ -247,6 +305,9 @@ export default function ServerApp() {
       setLastReward(result.reward);
       setDate(result.diaryDate);
       setDiaries((items) => upsert(items.filter((item) => item.diaryDate === result.diaryDate), result));
+      if (result.diaryDate.slice(0, 7) === calendarMonth) {
+        setMonthDiaries((items) => upsert(items, result));
+      }
       setCursor(null);
       if (result.reward) setRewards((items) => upsert(items, result.reward!));
       setDraft("");
@@ -263,6 +324,7 @@ export default function ServerApp() {
       setSelectedDiary(result);
       setMemoryStory("");
       setDiaries((items) => upsert(items, result));
+      setMonthDiaries((items) => items.some((item) => item.id === result.id) ? upsert(items, result) : items);
       go("detail");
       setMessage("일기가 수정됐어요.");
     });
@@ -272,6 +334,7 @@ export default function ServerApp() {
     void run(async () => {
       await server.deleteDiary(selectedDiary.id);
       setDiaries((items) => items.filter((item) => item.id !== selectedDiary.id));
+      setMonthDiaries((items) => items.filter((item) => item.id !== selectedDiary.id));
       setSelectedDiary(undefined);
       setMemoryStory("");
       setLastReward(null);
@@ -280,15 +343,20 @@ export default function ServerApp() {
     });
   }
   function feed() {
-    if (!bear || !food) return;
-    setFeedConfirmOpen(false);
+    if (!bear || !food || lock.current || feedingAnimation) return;
+    setFeedingAnimation(true);
     const signature = bear.id + ":" + food.id;
     const key = feedingKeys.current.get(signature) ?? crypto.randomUUID();
     feedingKeys.current.set(signature, key);
+    const startedAt = Date.now();
     void run(async () => {
-      const result = await server.feed(bear.id, food.id, key);
-      feedingKeys.current.delete(signature);
-      setRewards((items) => items.filter((item) => item.id !== result.rewardId));
+      try {
+        const result = await server.feed(bear.id, food.id, key);
+        feedingKeys.current.delete(signature);
+        // Preserve the demo's short "냠냠" animation without delaying the API call.
+        const remaining = Math.max(0, 850 - (Date.now() - startedAt));
+        if (remaining) await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+        setRewards((items) => items.filter((item) => item.id !== result.rewardId));
       setSelectedFood("");
       setFeedConfirmOpen(false);
       setCharacters((items) => {
@@ -303,6 +371,9 @@ export default function ServerApp() {
       } else {
         go("growth");
         setMessage("먹이를 먹고 한 단계 더 자랐어요!");
+      }
+      } finally {
+        setFeedingAnimation(false);
       }
     });
   }
@@ -377,18 +448,21 @@ export default function ServerApp() {
           {!bear && !busy && <p className="muted-note">육성 중인 곰이 없으면 서버 데이터 상태를 확인해 주세요.</p>}
         </>;
       case "diaries":
-        return <>
-          <section className="info-card">
-            <label className="field-label" htmlFor="record-date">기록 날짜</label>
-            <input id="record-date" className="field" type="date" max={seoulToday()} value={date} disabled={busy}
-              onChange={(e) => { const value = e.target.value; if (value) void run(() => loadDay(value)); }} />
-          </section>
-          {diaries.map((item) => <Card key={item.id} title={item.diaryDate + " · " + categoryLabels[item.category] + "의 하루"}
-            onClick={() => { if (!busy) openDiary(item); }}>{item.content.slice(0, 100)}</Card>)}
-          {!diaries.length && !busy && <Card title="아직 일기가 없어요">다른 날짜를 선택하거나 오늘의 기록을 남겨 보세요.</Card>}
-          {cursor && <Button secondary disabled={busy} onClick={() => void run(() => loadDay(date, cursor))}>더 보기</Button>}
-          <Button disabled={busy} onClick={beginDiary}>일기 쓰기</Button>
-        </>;
+        return <ServerDiaryCalendar
+          month={calendarMonth}
+          selectedDate={date}
+          monthDiaries={monthDiaries}
+          selectedDiaries={diaries}
+          loading={calendarLoading}
+          busy={busy}
+          error={calendarError}
+          cursor={cursor}
+          onMonthChange={changeCalendarMonth}
+          onDateChange={(value) => { if (!busy) void run(() => loadDay(value)); }}
+          onOpenDiary={openDiary}
+          onMore={() => { if (cursor) void run(() => loadDay(date, cursor)); }}
+          onNewDiary={beginDiary}
+        />;
       case "write":
         return <>
           <div className="date">{seoulToday()}</div>
@@ -500,7 +574,7 @@ export default function ServerApp() {
             <div className="feed-sheet" role="dialog" aria-modal="true" aria-labelledby="server-feed-title">
               <button className="sheet-close" disabled={busy} aria-label="닫기"
                 onClick={() => setFeedConfirmOpen(false)}>×</button>
-              <div className="sheet-art"><FoodIcon kind={foodLabel(food)}
+              <div className={"sheet-art " + (feedingAnimation ? "is-feeding" : "")}><FoodIcon kind={foodLabel(food)}
                 category={categoryLabels[food.category]} size={82}/></div>
               <h2 id="server-feed-title">{categoryLabels[food.category]} {foodLabel(food)} 먹이기</h2>
               <p>한 입 먹으면 조금 더 성장해요.</p>
