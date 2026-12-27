@@ -4,6 +4,7 @@ import { Art, Button, Card, FoodIcon, Growth, Heading, Stamp } from "./component
 import { AuthForm, WelcomeScreen } from "./components/AuthUI";
 import { GrowthScene } from "./components/GrowthScene";
 import { ServerDiaryCalendar } from "./components/ServerDiaryCalendar";
+import { ServerFamily } from "./components/ServerFamily";
 import { ApiError } from "./services/api";
 import { generateAiMemory, recommendAiCategory } from "./services/ai";
 import type { Category } from "./services/demo";
@@ -11,7 +12,7 @@ import { categoryLabels, foodLabel, hasSession, seoulToday, server, stageLabels 
 import type { Bear, Profile, Reward, ServerCategory, ServerDiary } from "./services/server";
 
 type Page = "intro" | "login" | "signup" | "home" | "diaries" | "write" | "category" |
-  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "bear-name" | "memory" | "qa-evolution";
+  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "bear-name" | "human-name" | "memory" | "qa-evolution" | "family" | "family-pick" | "family-egg";
 const categories = Object.keys(categoryLabels) as ServerCategory[];
 const serverCategoryByLabel = Object.fromEntries(
   Object.entries(categoryLabels).map(([key, label]) => [label, key]),
@@ -23,6 +24,7 @@ const pageTitles: Record<Page, string> = {
   evolution: "인간으로 성장했어요!", collection: "캐릭터 도감", settings: "설정",
   reminders: "알림 설정", "memory-settings": "기억 회상 설정", "bear-name": "새로운 곰 이름 짓기",
   memory: "기억 회상", "qa-evolution": "가상 진화 시연",
+  "human-name": "친구 이름 짓기", family: "우리 가족", "family-pick": "친구 초대", "family-egg": "특별한 알",
 };
 function upsert<T extends { id: string }>(items: T[], item: T) {
   return [...items.filter((old) => old.id !== item.id), item];
@@ -61,6 +63,8 @@ export default function ServerApp() {
   const [evolved, setEvolved] = useState<Bear>();
   const [newbornBearId, setNewbornBearId] = useState("");
   const [newbornName, setNewbornName] = useState("");
+  const [humanNameDraft, setHumanNameDraft] = useState("");
+  const [familyResidentIds, setFamilyResidentIds] = useState<string[]>([]);
   const [localBearNames, setLocalBearNames] = useState<Record<string, string>>(() => {
     try { return JSON.parse(localStorage.getItem("harugom-server-bear-names") || "{}") as Record<string,string>; }
     catch { return {}; }
@@ -87,6 +91,26 @@ export default function ServerApp() {
   const humans = characters.filter((item) => item.stage === "HUMAN");
   const memoryHuman = humans.find((item) => item.id === memoryHumanId) ?? humans[humans.length - 1];
   useEffect(() => { localStorage.setItem("harugom-server-bear-names", JSON.stringify(localBearNames)); }, [localBearNames]);
+  useEffect(() => {
+    if (!profile?.userId) { setFamilyResidentIds([]); return; }
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem("harugom-server-family:" + profile.userId) || "[]");
+      setFamilyResidentIds(Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : []);
+    } catch { setFamilyResidentIds([]); }
+  }, [profile?.userId]);
+  function inviteToFamily(id: string) {
+    if (!profile?.userId || !humans.some((human) => human.id === id)) return;
+    const next = [...new Set([...familyResidentIds, id])];
+    setFamilyResidentIds(next);
+    localStorage.setItem("harugom-server-family:" + profile.userId, JSON.stringify(next));
+    go("family");
+  }
+  function openHumanMemory(id: string) {
+    setMemoryHumanId(id);
+    setSelectedDiary(undefined);
+    setMemoryStory("");
+    go("memory");
+  }
   useEffect(() => {
     localStorage.setItem("harugom-reminder-enabled", String(reminderEnabled));
     localStorage.setItem("harugom-reminder-time", reminderTime);
@@ -117,6 +141,8 @@ export default function ServerApp() {
     setEvolved(undefined);
     setNewbornBearId("");
     setNewbornName("");
+    setHumanNameDraft("");
+    setFamilyResidentIds([]);
     setDraft("");
     setEmail("");
     setPassword("");
@@ -166,7 +192,7 @@ export default function ServerApp() {
 
   function navigate(next: Page) {
     if (lock.current) return;
-    if (next === "home" || next === "food" || next === "collection") {
+    if (next === "home" || next === "food" || next === "collection" || next === "family") {
       go(next);
       void run(refreshHome);
     } else if (next === "diaries") {
@@ -646,15 +672,11 @@ export default function ServerApp() {
                 const primaryCount = item.personalityCounts[primary] ?? 0;
                 const secondaryCount = item.personalityCounts[secondary] ?? 0;
                 return <button type="button" key={item.id} className="character-tile" disabled={busy}
-                  onClick={() => {
-                    setMemoryHumanId(item.id);
-                    setMemoryStory("");
-                    navigate("diaries");
-                  }}>
+                  onClick={() => openHumanMemory(item.id)}>
                   <div className="character-icon"><Stamp category={categoryLabels[primary]} size={48} /></div>
                   <strong>{localBearNames[item.id] || "성장한 친구 " + (index + 1)}</strong>
                   <span>{primaryCount > 0 ? categoryLabels[primary] + "의 마음" : "성장 완료"}{secondaryCount > 0 ? " · " + categoryLabels[secondary] : ""}</span>
-                  <small className="character-memory-link">일기 골라 기억 듣기 ›</small>
+                  <small className="character-memory-link">이 친구의 기억 듣기 ›</small>
                 </button>;
               })}
             </div>
@@ -664,15 +686,20 @@ export default function ServerApp() {
             <strong>아직 완성된 친구가 없어요</strong>
             <small>일기를 쓰고 곰을 키우면 이곳에 기록돼요.</small>
           </div>}
+          {action("우리 가족", "family", true)}
           {action("우리 곰 만나기", "home")}
         </>;
       }
       case "memory":
-        return selectedDiary && memoryHuman ? <>
+        return memoryHuman ? <>
           <div className="memory-character">
             <Art kind="human" height={194} />
             <span>{localBearNames[memoryHuman.id] || "우리 친구"}와 다시 만나는 하루</span>
           </div>
+          <button type="button" className="inline-arrow" onClick={() => {
+            setHumanNameDraft(localBearNames[memoryHuman.id] || "");
+            go("human-name");
+          }}>✎ 친구 이름 짓기 · 변경하기 ›</button>
           <div className="settings-explain">
             <strong>내 기록에서 꺼낸 기억 ✦</strong>
             <p>선택한 일기 한 편을 바탕으로 Gemini가 회상해요.</p>
@@ -686,6 +713,7 @@ export default function ServerApp() {
               </option>)}
             </select>
           </div>}
+          {selectedDiary ? <>
           <Card title={"출처 · " + selectedDiary.diaryDate + "의 일기"}>
             {selectedDiary.content.length > 170 ? selectedDiary.content.slice(0, 170) + "…" : selectedDiary.content}
           </Card>
@@ -699,6 +727,11 @@ export default function ServerApp() {
           <p className="muted-note">기억은 직접 고른 일기로 생성해요. 현재는 캐릭터별 일기 연결 및 회상 결과 서버 저장을 지원하지 않아요.</p>
           <Button disabled={busy} onClick={recallSelectedDiary}>{memoryStory ? "기억 다시 생성하기" : "AI로 기억 생성하기"}</Button>
           {action("원본 일기로 돌아가기", "detail", true)}
+          </> : <>
+            <div className="memory-story speech-story"><strong>✦ 우리 친구의 이야기</strong>
+              <p>함께했던 하루를 선택하면 그날의 기억을 들려줄게요.</p></div>
+            <Button disabled={busy} onClick={() => navigate("diaries")}>✦ 기억으로 남길 일기 고르기</Button>
+          </>}
         </> : action("일기 보관함으로", "diaries");
       case "qa-evolution":
         return <>
@@ -715,6 +748,36 @@ export default function ServerApp() {
           <p className="muted-note">실제 백엔드의 진화 API까지 검증하려면 성장치가 준비된 서버 테스트 계정이 필요해요.</p>
           {action("실제 서버 화면으로", "home", true)}
         </>;
+      case "human-name":
+        return memoryHuman ? <>
+          <div className="memory-character">
+            <Art kind="human" height={194} />
+            <span>함께 자란 친구에게 이름을 선물해요.</span>
+          </div>
+          <div className="name-form">
+            <label className="field-label" htmlFor="human-name-field">친구 이름</label>
+            <input id="human-name-field" className="field" maxLength={20}
+              placeholder="예: 몽실이" value={humanNameDraft}
+              onChange={(event) => setHumanNameDraft(event.target.value)} />
+            <p className="muted-note">이름은 현재 이 브라우저에만 저장돼요. 서버 이름 변경 API는 아직 없어요.</p>
+          </div>
+          <Button disabled={!humanNameDraft.trim()} onClick={() => {
+            setLocalBearNames((previous) => ({ ...previous, [memoryHuman.id]: humanNameDraft.trim() }));
+            go("memory");
+          }}>이름 저장하기</Button>
+          {action("기억으로 돌아가기", "memory", true)}
+        </> : action("도감으로 돌아가기", "collection");
+      case "family":
+      case "family-pick":
+      case "family-egg":
+        return <ServerFamily
+          view={page === "family-pick" ? "pick" : page === "family-egg" ? "egg" : "home"}
+          humans={humans} residents={familyResidentIds} names={localBearNames}
+          busy={busy}
+          onView={(view) => go(view === "pick" ? "family-pick" : view === "egg" ? "family-egg" : "family")}
+          onInvite={inviteToFamily}
+          onMemory={openHumanMemory}
+        />;
       case "bear-name":
         return <>
           <div className="egg-experience">
@@ -731,6 +794,7 @@ export default function ServerApp() {
           </div>
           <Button disabled={!newbornName.trim()} onClick={() => {
             setLocalBearNames((previous) => ({ ...previous, [newbornBearId]: newbornName.trim() }));
+            setNewbornBearId("");
             go("home");
             void run(refreshHome);
           }}>함께 시작하기</Button>
@@ -808,7 +872,7 @@ export default function ServerApp() {
         {!authPage && renderPage()}
       </section>
       {loggedIn && !authPage && <nav className="navigation" aria-label="하단 메뉴">
-        {([["⌂", "우리 곰", "home"], ["▤", "일기장", "diaries"], ["▣", "도감", "collection"], ["♧", "설정", "settings"]] as const).map(([icon, label, target]) =>
+        {([["⌂", "우리 곰", "home"], ["▤", "일기장", "diaries"], ["▣", "도감", "collection"], ["♧", "가족", "family"]] as const).map(([icon, label, target]) =>
           <button key={target} disabled={busy} className={page === target ? "active" : ""} onClick={() => navigate(target)}><span>{icon}</span>{label}</button>)}
       </nav>}
     </main>
