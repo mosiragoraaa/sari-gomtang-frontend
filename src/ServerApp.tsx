@@ -13,7 +13,7 @@ import { categoryLabels, foodLabel, hasSession, seoulToday, server, stageLabels 
 import type { Bear, Profile, Reward, ServerCategory, ServerDiary } from "./services/server";
 
 type Page = "intro" | "login" | "signup" | "home" | "diaries" | "write" | "category" |
-  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "bear-name" | "bear-rename" | "human-name" | "memory" | "qa-evolution" | "family" | "family-pick" | "family-egg";
+  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "profile" | "data-privacy" | "bear-name" | "bear-rename" | "human-name" | "memory" | "qa-evolution" | "family" | "family-pick" | "family-egg";
 const categories = Object.keys(categoryLabels) as ServerCategory[];
 const serverCategoryByLabel = Object.fromEntries(
   Object.entries(categoryLabels).map(([key, label]) => [label, key]),
@@ -25,6 +25,7 @@ const pageTitles: Record<Page, string> = {
   evolution: "인간으로 성장했어요!", collection: "캐릭터 도감", settings: "설정",
   reminders: "알림 설정", "memory-settings": "기억 회상 설정", "bear-name": "새로운 곰 이름 짓기", "bear-rename": "우리 곰 이름 짓기",
   memory: "기억 회상", "qa-evolution": "가상 진화 시연",
+  profile: "내 프로필", "data-privacy": "일기와 개인정보",
   "human-name": "친구 이름 짓기", family: "우리 가족", "family-pick": "친구 초대", "family-egg": "특별한 알",
 };
 function upsert<T extends { id: string }>(items: T[], item: T) {
@@ -53,6 +54,8 @@ function errorMessage(error: unknown) {
 export default function ServerApp() {
   const [page, setPage] = useState<Page>(hasSession() ? "home" : "intro");
   const [profile, setProfile] = useState<Profile>();
+  const [nickname, setNickname] = useState("");
+  const [nicknameDraft, setNicknameDraft] = useState("");
   const [characters, setCharacters] = useState<Bear[]>([]);
   const [rewards, setRewards] = useState<Reward[]>([]);
   const [diaries, setDiaries] = useState<ServerDiary[]>([]);
@@ -142,6 +145,8 @@ export default function ServerApp() {
   }
   function clearAccount() {
     setProfile(undefined);
+    setNickname("");
+    setNicknameDraft("");
     setCharacters([]);
     setRewards([]);
     setDiaries([]);
@@ -207,6 +212,7 @@ export default function ServerApp() {
       if (saved) scopedNames[character.id] = saved;
     }
     setLocalBearNames(scopedNames);
+    setNickname(localStorage.getItem("harugom-server-nickname:" + account.userId) || "");
     setProfile(account);
     setCharacters(cast.items);
     setRewards(inventory.items);
@@ -464,7 +470,7 @@ export default function ServerApp() {
         return <>
           <div className="hero-label">
             <div className="home-greeting">
-              <span className="eyebrow">오늘도 반가워요 🌿</span>
+              <span className="eyebrow">오늘도 반가워요{nickname ? ", " + nickname : ""} 🌿</span>
               <strong>{bearName}의 작은 하루</strong>
             </div>
             <button className="balance" aria-label="먹이 가방" disabled={busy}
@@ -850,9 +856,49 @@ export default function ServerApp() {
           {humans.length ? <Button onClick={() => openHumanMemory(humans[humans.length - 1].id)}>친구의 기억 설정하기</Button> : <div className="empty-note"><span>🐻</span><strong>먼저 곰을 키워 주세요.</strong></div>}
           {action("설정으로 돌아가기", "settings", true)}
         </>;
+      case "profile":
+        return <>
+          <div className="settings-explain">
+            <strong>내 프로필</strong>
+            <p>하루곰에서 사용할 별명을 정해 주세요.</p>
+          </div>
+          <div className="name-form">
+            <label className="field-label" htmlFor="server-nickname">나의 별명</label>
+            <input id="server-nickname" className="field" maxLength={20}
+              value={nicknameDraft} placeholder="예: 꿈꾸는 곰"
+              onChange={(event) => setNicknameDraft(event.target.value)} />
+            <p className="muted-note">별명은 이 브라우저에서만 사용해요. 서버 계정 이메일은 변경되지 않아요.</p>
+          </div>
+          <Button disabled={busy} onClick={() => {
+            const name = nicknameDraft.trim();
+            if (profile?.userId) {
+              localStorage.setItem("harugom-server-nickname:" + profile.userId, name);
+              setNickname(name);
+              go("settings");
+            }
+          }}>별명 저장하기</Button>
+          {action("취소", "settings", true)}
+        </>;
+      case "data-privacy":
+        return <>
+          <div className="settings-explain">
+            <strong>내 일기와 정보는 어디에 저장될까요?</strong>
+            <p>실제 서버 연동 모드에서 사용하는 데이터의 위치를 확인해 주세요.</p>
+          </div>
+          <Card title="서버에 저장되는 내용">계정 정보, 일기 원문과 경험 분류, 먹이 및 곰 성장 기록</Card>
+          <Card title="AI에 전송되는 내용">AI 경험 추천 버튼을 누르면 작성한 일기, 인간 캐릭터의 기억 화면을 열면 회상에 허용된 일기 한 편</Card>
+          <Card title="현재 브라우저에만 저장되는 내용">프로필 별명, 곰과 인간의 이름, 가족 배치, 기억 제외 설정, 기록 시간 메모</Card>
+          <p className="muted-note">기억 제외는 이후 회상 요청에만 반영돼요. 이미 AI에 전송된 내용이나 서버의 일기 원본을 삭제하지는 않아요. 이 브라우저의 저장 내용을 지우면 별명과 제외 설정 등이 사라질 수 있어요.</p>
+          {action("설정으로 돌아가기", "settings")}
+        </>;
       case "settings":
         return <>
           <div className="setting-links">
+            <button onClick={() => {
+              setNicknameDraft(nickname);
+              go("profile");
+            }}><span>☺</span><strong>내 프로필</strong><small>별명 변경</small><b>›</b></button>
+            <button onClick={() => go("data-privacy")}><span>▤</span><strong>일기와 개인정보</strong><small>데이터 보관 및 AI 이용</small><b>›</b></button>
             <button onClick={() => go("reminders")}><span>◷</span><strong>기록 시간 설정</strong><small>실제 알림은 아직 미지원</small><b>›</b></button>
             <button onClick={() => go("memory-settings")}><span>✦</span><strong>기억 사용 설정</strong><small>회상 데이터 관리</small><b>›</b></button>
           </div>
