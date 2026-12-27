@@ -8,6 +8,7 @@ type Props = {
   humanId: string;
   humanName: string;
   userId: string;
+  preferredDiary?: ServerDiary;
   onRename: () => void;
   onOpenDiary: (diary: ServerDiary) => void;
 };
@@ -58,7 +59,7 @@ function labelFor(diary: ServerDiary) {
   return diary.diaryDate.slice(5).replace("-", "/") + " · " + categoryLabels[diary.category];
 }
 
-export function ServerMemory({ humanId, humanName, userId, onRename, onOpenDiary }: Props) {
+export function ServerMemory({ humanId, humanName, userId, preferredDiary, onRename, onOpenDiary }: Props) {
   const excludeKey = "harugom-memory-excluded:" + userId + ":" + humanId;
   const enabledKey = "harugom-memory-enabled:" + userId;
   const [diaries, setDiaries] = useState<ServerDiary[]>([]);
@@ -90,7 +91,10 @@ export function ServerMemory({ humanId, humanName, userId, onRename, onOpenDiary
     void loadDays(0, 30)
       .then((items) => {
         if (active) {
-          setDiaries(items.sort((a, b) => b.diaryDate.localeCompare(a.diaryDate)));
+          const unique = new Map(items.map((item) => [item.id, item]));
+          if (preferredDiary) unique.set(preferredDiary.id, preferredDiary);
+          setDiaries([...unique.values()].sort((a, b) =>
+            b.diaryDate.localeCompare(a.diaryDate)));
           setLoading(false);
         }
       })
@@ -101,10 +105,12 @@ export function ServerMemory({ humanId, humanName, userId, onRename, onOpenDiary
         }
       });
     return () => { active = false; generationRef.current += 1; };
-  }, [excludeKey, enabledKey]);
+  }, [excludeKey, enabledKey, preferredDiary?.id]);
 
   const allowed = useMemo(() => diaries.filter((item) => !excluded.includes(item.id)), [diaries, excluded]);
-  const activeDiary = allowed.find((item) => item.id === currentId) ?? allowed[0];
+  const activeDiary = allowed.find((item) => item.id === currentId)
+    ?? (preferredDiary && allowed.find((item) => item.id === preferredDiary.id))
+    ?? allowed[0];
 
   useEffect(() => {
     const serial = ++generationRef.current;
