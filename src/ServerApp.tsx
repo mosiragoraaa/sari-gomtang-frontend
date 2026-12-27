@@ -696,9 +696,6 @@ export default function ServerApp() {
       <Button secondary onClick={() => { setQaEvolved(false); go("qa-evolution"); }}>
         가상 진화 직전 체험
       </Button>
-      <a href="https://harugom.vercel.app/?demoTools=1#/home" target="_blank" rel="noreferrer">
-        별도 데모에서 진화·초기화 체험
-      </a>
       <small>실제 백엔드 진화 검증은 백엔드 담당자에게 테스트 계정을 요청해 주세요.</small>
     </aside>}
   </div>;
