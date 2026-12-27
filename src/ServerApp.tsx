@@ -904,9 +904,10 @@ export default function ServerApp() {
           </div>
           <Card title="내 계정">{profile?.email ?? "회원 정보를 불러오지 못했어요."}</Card>
           <Button disabled={busy} onClick={() => void run(async () => {
-            await server.logout();
+            const revoked = await server.logout();
             clearAccount();
             go("login");
+            if (!revoked) setMessage("이 브라우저에서는 로그아웃했어요. 서버에 연결할 수 없어 서버 세션 종료는 확인하지 못했어요.");
           })}>로그아웃</Button>{action("홈으로", "home", true)}
         </>;
     }
