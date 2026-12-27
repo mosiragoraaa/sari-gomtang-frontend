@@ -93,9 +93,17 @@ export const server = {
     const tokens = await apiRequest<Tokens>("/auth/login", post(credentials));
     setSession(tokens);
   },
-  async logout() {
-    await authorized<void>("/auth/logout", { method: "POST" });
-    setSession(null);
+  async logout(): Promise<boolean> {
+    try {
+      await authorized<void>("/auth/logout", { method: "POST" });
+      return true;
+    } catch {
+      // Always allow local sign-out, even if the backend is unreachable.
+      // Report the failed server-side revocation to the caller.
+      return false;
+    } finally {
+      setSession(null);
+    }
   },
   me: () => authorized<Profile>("/auth/me"),
   characters: () => authorized<{ items: Bear[] }>("/characters"),
