@@ -1,7 +1,7 @@
 name: Gameplay quality checks
 on:
   push:
-    branches: [feat/gameplay-personalization, feat/vercel-demo-deploy, feat/server-ai-qa-integration]
+    branches: [feat/gameplay-personalization, feat/vercel-demo-deploy, feat/server-ai-qa-integration, feat/server-vercel-preview]
   pull_request:
 
 jobs:
