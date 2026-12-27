@@ -527,7 +527,8 @@ export default function ServerApp() {
           <section className="info-card"><div className="diary-body">{selectedDiary.content}</div></section>
           <Card title={"오늘의 경험 · " + categoryLabels[selectedDiary.category]}><Stamp category={categoryLabels[selectedDiary.category]} /></Card>
           {humans.length > 0 && <Button secondary disabled={busy} onClick={() => {
-            setMemoryHumanId(humans[humans.length - 1].id);
+            setMemoryHumanId((current) => humans.some((human) => human.id === current)
+              ? current : humans[humans.length - 1].id);
             setMemoryStory("");
             go("memory");
           }}>✦ AI로 이 일기 회상하기</Button>}
@@ -603,32 +604,78 @@ export default function ServerApp() {
           </div>
           {action("우리 곰으로", "home")}
         </> : action("우리 곰으로", "home");
-      case "evolution":
+      case "evolution": {
+        const ranked = evolved ? [...categories].sort((a, b) =>
+          (evolved.personalityCounts[b] ?? 0) - (evolved.personalityCounts[a] ?? 0)) : [];
+        const first = ranked[0];
+        const second = ranked[1];
+        const hasFirst = Boolean(evolved && first && (evolved.personalityCounts[first] ?? 0) > 0);
+        const hasSecond = Boolean(evolved && second && (evolved.personalityCounts[second] ?? 0) > 0);
         return <>
-          <Art kind="human" /><Card title="21개의 경험을 모았어요!">곰이 인간으로 성장했어요.</Card>
-          {evolved && <Growth value={evolved.feedingCount} />}
-          <Card green title="새로운 아기곰이 찾아왔어요">다음 곰과 함께 또 하루를 기록해요.</Card>
-          {newbornBearId
-            ? action("새 아기곰 이름 짓기", "bear-name")
-            : action("우리 곰 만나기", "home")}
-          {action("캐릭터 도감", "collection", true)}
+          <Art kind="human" height={255} />
+          <div className="evolved-message">
+            <span className="eyebrow">21개의 경험을 모았어요 ✦</span>
+            <h2>우리 곰의 새로운 모습!</h2>
+            <p>함께 기록한 하루들이 소중한 기억으로 남았어요.</p>
+            {(hasFirst || hasSecond) && <div className="evolved-traits">
+              {hasFirst && <span>주 성향 · {categoryLabels[first]}</span>}
+              {hasSecond && <span>부 성향 · {categoryLabels[second]}</span>}
+            </div>}
+          </div>
+          {newbornBearId && <div className="hint-pill">🌱 새로운 아기곰이 태어났어요. 다음 이야기도 시작해 볼까요?</div>}
+          {newbornBearId ? action("새 아기곰 이름 짓기", "bear-name") : action("우리 곰 만나기", "home")}
+          {action("성장한 친구 만나기 · 도감", "collection", true)}
         </>;
+      }
       case "collection": {
-        const humans = characters.filter((item) => item.stage === "HUMAN");
         return <>
-          <Art kind="human" height={220} />
-          {humans.length ? humans.map((item, index) => <Card key={item.id} title={"성장한 인간 " + (index + 1)}>
-            {categories.map((category) => <div key={category}>{categoryLabels[category]} · {item.personalityCounts[category] ?? 0}</div>)}</Card>)
-            : <Card title="아직 인간이 된 친구가 없어요">곰과 함께 하루를 기록해 보세요.</Card>}
-          {humans.length > 0 && action("기억으로 남길 일기 고르기", "diaries", true)}
-          {action("우리 곰", "home")}
+          <div className="collection-cover">
+            <Art kind={humans.length ? "human" : "bear"} height={229} />
+            <div className="cover-caption">
+              <span className="eyebrow">OUR STORIES</span>
+              <strong>{humans.length ? humans.length + "명의 성장 이야기" : "첫 번째 이야기를 기다려요"}</strong>
+            </div>
+          </div>
+          {humans.length ? <>
+            <div className="character-grid">
+              {humans.map((item, index) => {
+                const ranked = [...categories].sort((a, b) =>
+                  (item.personalityCounts[b] ?? 0) - (item.personalityCounts[a] ?? 0));
+                const primary = ranked[0];
+                const secondary = ranked[1];
+                const primaryCount = item.personalityCounts[primary] ?? 0;
+                const secondaryCount = item.personalityCounts[secondary] ?? 0;
+                return <button type="button" key={item.id} className="character-tile" disabled={busy}
+                  onClick={() => {
+                    setMemoryHumanId(item.id);
+                    setMemoryStory("");
+                    navigate("diaries");
+                  }}>
+                  <div className="character-icon"><Stamp category={categoryLabels[primary]} size={48} /></div>
+                  <strong>{localBearNames[item.id] || "성장한 친구 " + (index + 1)}</strong>
+                  <span>{primaryCount > 0 ? categoryLabels[primary] + "의 마음" : "성장 완료"}{secondaryCount > 0 ? " · " + categoryLabels[secondary] : ""}</span>
+                  <small className="character-memory-link">일기 골라 기억 듣기 ›</small>
+                </button>;
+              })}
+            </div>
+            <p className="muted-note center-note">친구를 선택한 뒤 회상할 일기를 골라 주세요. 현재는 선택한 일기 한 편만 AI에게 전달해요.</p>
+          </> : <div className="empty-note">
+            <span aria-hidden="true">🐻</span>
+            <strong>아직 완성된 친구가 없어요</strong>
+            <small>일기를 쓰고 곰을 키우면 이곳에 기록돼요.</small>
+          </div>}
+          {action("우리 곰 만나기", "home")}
         </>;
       }
       case "memory":
         return selectedDiary && memoryHuman ? <>
+          <div className="memory-character">
+            <Art kind="human" height={194} />
+            <span>{localBearNames[memoryHuman.id] || "우리 친구"}와 다시 만나는 하루</span>
+          </div>
           <div className="settings-explain">
             <strong>내 기록에서 꺼낸 기억 ✦</strong>
-            <p>일기를 골라 Gemini가 따뜻한 회상으로 바꿔줘요.</p>
+            <p>선택한 일기 한 편을 바탕으로 Gemini가 회상해요.</p>
           </div>
           {humans.length > 1 && <div className="time-setting">
             <label className="field-label" htmlFor="memory-person">기억을 들려줄 친구</label>
@@ -642,14 +689,14 @@ export default function ServerApp() {
           <Card title={"출처 · " + selectedDiary.diaryDate + "의 일기"}>
             {selectedDiary.content.length > 170 ? selectedDiary.content.slice(0, 170) + "…" : selectedDiary.content}
           </Card>
-          {memoryStory ? <div className="memory-story">
-            <strong>✦ {localBearNames[memoryHuman.id] || "우리 친구"}의 기억</strong>
-            <p>{memoryStory}</p>
-          </div> : <div className="empty-note">
-            <span>✦</span><strong>그날의 기억을 들어볼까요?</strong>
-            <small>버튼을 누르면 선택한 일기 내용만 Gemini로 전송돼요.</small>
-          </div>}
-          <p className="muted-note">현재 서버는 캐릭터별 일기 세대 연결을 제공하지 않아, 이 기능은 내가 직접 선택한 일기를 회상합니다. 결과는 화면을 나가면 사라져요.</p>
+          <div className="memory-story speech-story" aria-live="polite">
+            <strong>✦ {localBearNames[memoryHuman.id] || "우리 친구"}의 이야기</strong>
+            <p>{memoryStory || "그날의 기록을 천천히 떠올려 볼까요? 아래 버튼을 눌러 주세요."}</p>
+          </div>
+          {memoryStory && <button type="button" className="memory-source" onClick={() => go("detail")}>
+            ↗ {selectedDiary.diaryDate} 원본 기록 다시 읽기
+          </button>}
+          <p className="muted-note">기억은 직접 고른 일기로 생성해요. 현재는 캐릭터별 일기 연결 및 회상 결과 서버 저장을 지원하지 않아요.</p>
           <Button disabled={busy} onClick={recallSelectedDiary}>{memoryStory ? "기억 다시 생성하기" : "AI로 기억 생성하기"}</Button>
           {action("원본 일기로 돌아가기", "detail", true)}
         </> : action("일기 보관함으로", "diaries");
