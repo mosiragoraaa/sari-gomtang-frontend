@@ -5,8 +5,9 @@ import { AuthForm, WelcomeScreen } from "./components/AuthUI";
 import { GrowthScene } from "./components/GrowthScene";
 import { ServerDiaryCalendar } from "./components/ServerDiaryCalendar";
 import { ServerFamily } from "./components/ServerFamily";
+import { ServerMemory } from "./components/ServerMemory";
 import { ApiError } from "./services/api";
-import { generateAiMemory, recommendAiCategory } from "./services/ai";
+import { recommendAiCategory } from "./services/ai";
 import type { Category } from "./services/demo";
 import { categoryLabels, foodLabel, hasSession, seoulToday, server, stageLabels } from "./services/server";
 import type { Bear, Profile, Reward, ServerCategory, ServerDiary } from "./services/server";
@@ -73,7 +74,6 @@ export default function ServerApp() {
   const [category, setCategory] = useState<ServerCategory | null>(null);
   const [aiRecommended, setAiRecommended] = useState<ServerCategory | null>(null);
   const [memoryHumanId, setMemoryHumanId] = useState("");
-  const [memoryStory, setMemoryStory] = useState("");
   const [qaEvolved, setQaEvolved] = useState(false);
   const showQaTools = new URLSearchParams(window.location.search).get("demoTools") === "1";
   const [email, setEmail] = useState("");
@@ -108,7 +108,7 @@ export default function ServerApp() {
   function openHumanMemory(id: string) {
     setMemoryHumanId(id);
     setSelectedDiary(undefined);
-    setMemoryStory("");
+
     go("memory");
   }
   useEffect(() => {
@@ -149,7 +149,7 @@ export default function ServerApp() {
     setCategory(null);
     setAiRecommended(null);
     setMemoryHumanId("");
-    setMemoryStory("");
+
     setQaEvolved(false);
     diaryKeys.current.clear();
     feedingKeys.current.clear();
@@ -272,20 +272,6 @@ export default function ServerApp() {
       go("category");
     });
   }
-  function recallSelectedDiary() {
-    if (!selectedDiary || !memoryHuman || lock.current) return;
-    const snapshot = selectedDiary;
-    const name = localBearNames[memoryHuman.id] || "우리 친구";
-    void run(async () => {
-      const story = await generateAiMemory({
-        id: snapshot.id,
-        date: snapshot.diaryDate,
-        category: categoryLabels[snapshot.category],
-        content: snapshot.content,
-      }, name);
-      setMemoryStory(story);
-    });
-  }
   function openDiary(item: ServerDiary) {
     void run(async () => {
       const latest = await server.diary(item.id);
@@ -348,7 +334,7 @@ export default function ServerApp() {
     void run(async () => {
       const result = await server.updateDiary(selectedDiary.id, { content: draft.trim(), category });
       setSelectedDiary(result);
-      setMemoryStory("");
+
       setDiaries((items) => upsert(items, result));
       setMonthDiaries((items) => items.some((item) => item.id === result.id) ? upsert(items, result) : items);
       go("detail");
@@ -362,7 +348,7 @@ export default function ServerApp() {
       setDiaries((items) => items.filter((item) => item.id !== selectedDiary.id));
       setMonthDiaries((items) => items.filter((item) => item.id !== selectedDiary.id));
       setSelectedDiary(undefined);
-      setMemoryStory("");
+
       setLastReward(null);
       go("diaries");
       setMessage("일기가 삭제됐어요. 이미 받은 먹이는 유지돼요.");
@@ -555,7 +541,7 @@ export default function ServerApp() {
           {humans.length > 0 && <Button secondary disabled={busy} onClick={() => {
             setMemoryHumanId((current) => humans.some((human) => human.id === current)
               ? current : humans[humans.length - 1].id);
-            setMemoryStory("");
+
             go("memory");
           }}>✦ AI로 이 일기 회상하기</Button>}
           <Button disabled={busy} onClick={() => { setDraft(selectedDiary.content); setCategory(selectedDiary.category); setAiRecommended(null); go("edit"); }}>일기 수정</Button>
@@ -691,48 +677,17 @@ export default function ServerApp() {
         </>;
       }
       case "memory":
-        return memoryHuman ? <>
-          <div className="memory-character">
-            <Art kind="human" height={194} />
-            <span>{localBearNames[memoryHuman.id] || "우리 친구"}와 다시 만나는 하루</span>
-          </div>
-          <button type="button" className="inline-arrow" onClick={() => {
+        return memoryHuman && profile?.userId ? <ServerMemory
+          key={profile.userId + ":" + memoryHuman.id}
+          humanId={memoryHuman.id}
+          humanName={localBearNames[memoryHuman.id] || "우리 친구"}
+          userId={profile.userId}
+          onRename={() => {
             setHumanNameDraft(localBearNames[memoryHuman.id] || "");
             go("human-name");
-          }}>✎ 친구 이름 짓기 · 변경하기 ›</button>
-          <div className="settings-explain">
-            <strong>내 기록에서 꺼낸 기억 ✦</strong>
-            <p>선택한 일기 한 편을 바탕으로 Gemini가 회상해요.</p>
-          </div>
-          {humans.length > 1 && <div className="time-setting">
-            <label className="field-label" htmlFor="memory-person">기억을 들려줄 친구</label>
-            <select id="memory-person" className="field" value={memoryHuman.id}
-              onChange={(event) => { setMemoryHumanId(event.target.value); setMemoryStory(""); }}>
-              {humans.map((item, i) => <option key={item.id} value={item.id}>
-                {localBearNames[item.id] || "성장한 친구 " + (i + 1)}
-              </option>)}
-            </select>
-          </div>}
-          {selectedDiary ? <>
-          <Card title={"출처 · " + selectedDiary.diaryDate + "의 일기"}>
-            {selectedDiary.content.length > 170 ? selectedDiary.content.slice(0, 170) + "…" : selectedDiary.content}
-          </Card>
-          <div className="memory-story speech-story" aria-live="polite">
-            <strong>✦ {localBearNames[memoryHuman.id] || "우리 친구"}의 이야기</strong>
-            <p>{memoryStory || "그날의 기록을 천천히 떠올려 볼까요? 아래 버튼을 눌러 주세요."}</p>
-          </div>
-          {memoryStory && <button type="button" className="memory-source" onClick={() => go("detail")}>
-            ↗ {selectedDiary.diaryDate} 원본 기록 다시 읽기
-          </button>}
-          <p className="muted-note">기억은 직접 고른 일기로 생성해요. 현재는 캐릭터별 일기 연결 및 회상 결과 서버 저장을 지원하지 않아요.</p>
-          <Button disabled={busy} onClick={recallSelectedDiary}>{memoryStory ? "기억 다시 생성하기" : "AI로 기억 생성하기"}</Button>
-          {action("원본 일기로 돌아가기", "detail", true)}
-          </> : <>
-            <div className="memory-story speech-story"><strong>✦ 우리 친구의 이야기</strong>
-              <p>함께했던 하루를 선택하면 그날의 기억을 들려줄게요.</p></div>
-            <Button disabled={busy} onClick={() => navigate("diaries")}>✦ 기억으로 남길 일기 고르기</Button>
-          </>}
-        </> : action("일기 보관함으로", "diaries");
+          }}
+          onOpenDiary={openDiary}
+        /> : action("도감으로 돌아가기", "collection");
       case "qa-evolution":
         return <>
           <div className="settings-explain">
@@ -832,14 +787,11 @@ export default function ServerApp() {
         return <>
           <div className="settings-explain">
             <strong>내 기록으로 남기는 기억</strong>
-            <p>인간 캐릭터는 내가 허용한 일기만 기억해야 해요.</p>
+            <p>도감에서 인간 친구를 누르면 자동으로 기억을 들려줘요.</p>
           </div>
-          <div className="empty-note">
-            <span aria-hidden="true">🔐</span>
-            <strong>서버 연동을 준비하고 있어요</strong>
-            <small>일기별 기억 선택과 회상 권한은 아직 서버 기능이 연결되지 않았어요. 데모에서 작동을 확인할 수 있어요.</small>
-          </div>
-          {action("설정으로 돌아가기", "settings")}
+          <div className="hint-pill">각 친구의 기억 화면에서 '기억에 사용할 일기 관리'를 누르면 원하지 않는 기록을 제외하거나 다시 포함할 수 있어요. 해당 설정은 현재 브라우저에만 저장돼요.</div>
+          {humans.length ? <Button onClick={() => openHumanMemory(humans[humans.length - 1].id)}>친구의 기억 설정하기</Button> : <div className="empty-note"><span>🐻</span><strong>먼저 곰을 키워 주세요.</strong></div>}
+          {action("설정으로 돌아가기", "settings", true)}
         </>;
       case "settings":
         return <>
