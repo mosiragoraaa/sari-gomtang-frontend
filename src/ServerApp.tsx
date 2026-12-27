@@ -13,7 +13,7 @@ import { categoryLabels, foodLabel, hasSession, seoulToday, server, stageLabels 
 import type { Bear, Profile, Reward, ServerCategory, ServerDiary } from "./services/server";
 
 type Page = "intro" | "login" | "signup" | "home" | "diaries" | "write" | "category" |
-  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "bear-name" | "human-name" | "memory" | "qa-evolution" | "family" | "family-pick" | "family-egg";
+  "reward" | "detail" | "edit" | "delete" | "food" | "growth" | "evolution" | "collection" | "settings" | "reminders" | "memory-settings" | "bear-name" | "bear-rename" | "human-name" | "memory" | "qa-evolution" | "family" | "family-pick" | "family-egg";
 const categories = Object.keys(categoryLabels) as ServerCategory[];
 const serverCategoryByLabel = Object.fromEntries(
   Object.entries(categoryLabels).map(([key, label]) => [label, key]),
@@ -23,7 +23,7 @@ const pageTitles: Record<Page, string> = {
   diaries: "일기 보관함", write: "일기 쓰기", category: "오늘의 경험 선택", reward: "오늘의 기록을 남겼어요",
   detail: "일기 상세", edit: "일기 수정", delete: "일기 삭제", food: "먹이 가방", growth: "성장 단계",
   evolution: "인간으로 성장했어요!", collection: "캐릭터 도감", settings: "설정",
-  reminders: "알림 설정", "memory-settings": "기억 회상 설정", "bear-name": "새로운 곰 이름 짓기",
+  reminders: "알림 설정", "memory-settings": "기억 회상 설정", "bear-name": "새로운 곰 이름 짓기", "bear-rename": "우리 곰 이름 짓기",
   memory: "기억 회상", "qa-evolution": "가상 진화 시연",
   "human-name": "친구 이름 짓기", family: "우리 가족", "family-pick": "친구 초대", "family-egg": "특별한 알",
 };
@@ -64,6 +64,7 @@ export default function ServerApp() {
   const [evolved, setEvolved] = useState<Bear>();
   const [newbornBearId, setNewbornBearId] = useState("");
   const [newbornName, setNewbornName] = useState("");
+  const [bearNameDraft, setBearNameDraft] = useState("");
   const [humanNameDraft, setHumanNameDraft] = useState("");
   const [familyResidentIds, setFamilyResidentIds] = useState<string[]>([]);
   const [localBearNames, setLocalBearNames] = useState<Record<string, string>>(() => {
@@ -141,6 +142,7 @@ export default function ServerApp() {
     setEvolved(undefined);
     setNewbornBearId("");
     setNewbornName("");
+    setBearNameDraft("");
     setHumanNameDraft("");
     setFamilyResidentIds([]);
     setDraft("");
@@ -449,7 +451,15 @@ export default function ServerApp() {
             <span className="hero-art-note">일기 한 줄이 성장의 한 걸음이 돼요 ✦</span>
           </div>
           <div className="bear-summary">
-            <div><strong>{bear ? (localBearNames[bear.id] || "우리 곰") : "우리 곰"}</strong><small>함께 채우는 21개의 하루</small></div>
+            <div className="bear-identity">
+              <strong>{bear ? (localBearNames[bear.id] || "우리 곰") : "우리 곰"}</strong>
+              <small>함께 채우는 21개의 하루</small>
+              {bear && <button type="button" className="bear-name-edit" disabled={busy}
+                onClick={() => {
+                  setBearNameDraft(localBearNames[bear.id] || "");
+                  go("bear-rename");
+                }}>✎ {localBearNames[bear.id] ? "곰 이름 변경" : "곰 이름 짓기"}</button>}
+            </div>
             <span className="stage-pill">{bear ? stageLabels[bear.stage] : "기다리는 중"}</span>
           </div>
           {bear && <Growth value={bear.feedingCount} onClick={() => navigate("growth")} />}
@@ -666,7 +676,7 @@ export default function ServerApp() {
                 </button>;
               })}
             </div>
-            <p className="muted-note center-note">친구를 선택한 뒤 회상할 일기를 골라 주세요. 현재는 선택한 일기 한 편만 AI에게 전달해요.</p>
+            <p className="muted-note center-note">친구를 누르면 허용된 일기를 바탕으로 Gemini가 자동으로 기억을 들려줘요.</p>
           </> : <div className="empty-note">
             <span aria-hidden="true">🐻</span>
             <strong>아직 완성된 친구가 없어요</strong>
@@ -733,6 +743,26 @@ export default function ServerApp() {
           onInvite={inviteToFamily}
           onMemory={openHumanMemory}
         />;
+      case "bear-rename":
+        return bear ? <>
+          <div className="egg-experience">
+            <GrowthScene growth={bear.feedingCount} height={220} />
+            <h2>우리 곰에게 이름을 선물해요</h2>
+            <p>지금 키우고 있는 곰의 이름을 자유롭게 지어 주세요.</p>
+          </div>
+          <div className="name-form">
+            <label className="field-label" htmlFor="active-bear-name">곰 이름</label>
+            <input id="active-bear-name" className="field" maxLength={20}
+              value={bearNameDraft} placeholder="예: 몽실이"
+              onChange={(event) => setBearNameDraft(event.target.value)} />
+            <p className="muted-note">이름은 현재 브라우저에만 저장돼요. 다른 기기로는 자동 동기화되지 않아요.</p>
+          </div>
+          <Button disabled={busy || !bearNameDraft.trim()} onClick={() => {
+            setLocalBearNames((previous) => ({ ...previous, [bear.id]: bearNameDraft.trim() }));
+            go("home");
+          }}>이름 저장하기</Button>
+          {action("취소", "home", true)}
+        </> : action("우리 곰으로 돌아가기", "home");
       case "bear-name":
         return <>
           <div className="egg-experience">
